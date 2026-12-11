@@ -1,0 +1,40 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Runtime database, thumbnails, face cache, models, and temp files
+# (Stored in Windows Temp %TEMP%\nirva-photos by default, also ignored here as a safeguard)
+data/
+backend/data/
+thumbnails/
+faces/
+models/
+tmp/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.webp
+*.onnx
+
+# Frontend dependencies & build artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+*.local
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
