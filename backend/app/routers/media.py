@@ -357,22 +357,6 @@ def empty_trash(
 @router.get("/{media_id}/faces")
 def get_media_faces(media_id: int, db: Session = Depends(get_db)):
     from app.models import Face
-    faces = db.query(Face).filter(Face.media_id == media_id).all()
-    out = []
-    for f in faces:
-        person_name = None
-        if f.person:
-            person_name = f.person.name or f"Person {f.person.id}"
-        out.append({
-            "id": f.id,
-            "media_id": f.media_id,
-            "person_id": f.person_id,
-            "person_name": person_name,
-            "box_x": f.box_x,
-            "box_y": f.box_y,
-            "box_w": f.box_w,
-            "box_h": f.box_h,
-            "score": f.score,
-            "thumbnail_url": f"/api/faces/{f.id}/thumbnail"
-        })
-    return out
+    from app.routers.faces import face_to_out
+    faces = db.query(Face).filter(Face.media_id == media_id, Face.is_ignored == False).all()
+    return [face_to_out(f) for f in faces]

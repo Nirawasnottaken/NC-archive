@@ -9,6 +9,7 @@ import {
   User,
   Person,
   Face,
+  PreviewFace,
   FaceScanStatus
 } from '../types';
 
@@ -415,11 +416,19 @@ export const api = {
   },
 
   // People & Faces
-  async listPeople(params?: { search?: string; sort?: string; include_hidden?: boolean }): Promise<Person[]> {
+  async listPeople(params?: {
+    scope?: 'library' | 'candidates' | 'ignored' | 'all';
+    search?: string;
+    sort?: string;
+    include_hidden?: boolean;
+    min_photos?: number;
+  }): Promise<Person[]> {
     const query = new URLSearchParams();
+    if (params?.scope) query.set('scope', params.scope);
     if (params?.search) query.set('search', params.search);
     if (params?.sort) query.set('sort', params.sort);
     if (params?.include_hidden) query.set('include_hidden', 'true');
+    if (params?.min_photos) query.set('min_photos', params.min_photos.toString());
 
     const res = await fetch(`${API_BASE}/api/people?${query.toString()}`, {
       headers: getHeaders()
@@ -436,13 +445,44 @@ export const api = {
     return res.json();
   },
 
-  async updatePerson(id: number, data: { name?: string; is_hidden?: boolean; cover_face_id?: number }): Promise<Person> {
+  async updatePerson(
+    id: number,
+    data: { name?: string; is_hidden?: boolean; cover_face_id?: number; in_library?: boolean; is_ignored?: boolean }
+  ): Promise<Person> {
     const res = await fetch(`${API_BASE}/api/people/${id}`, {
       method: 'PUT',
       headers: getHeaders(),
       body: JSON.stringify(data)
     });
     if (!res.ok) throw new Error('Failed to update person');
+    return res.json();
+  },
+
+  async batchUpdatePeople(data: { person_ids: number[]; in_library?: boolean; is_ignored?: boolean }): Promise<{ updated_count: number }> {
+    const res = await fetch(`${API_BASE}/api/people/batch`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(data)
+    });
+    if (!res.ok) throw new Error('Failed to batch update people');
+    return res.json();
+  },
+
+  async ignorePerson(id: number): Promise<Person> {
+    const res = await fetch(`${API_BASE}/api/people/${id}/ignore`, {
+      method: 'POST',
+      headers: getHeaders()
+    });
+    if (!res.ok) throw new Error('Failed to ignore person');
+    return res.json();
+  },
+
+  async unignorePerson(id: number): Promise<Person> {
+    const res = await fetch(`${API_BASE}/api/people/${id}/unignore`, {
+      method: 'POST',
+      headers: getHeaders()
+    });
+    if (!res.ok) throw new Error('Failed to unignore person');
     return res.json();
   },
 
@@ -501,11 +541,57 @@ export const api = {
     return res.json();
   },
 
-  async triggerFaceScan(forceRescan = false, batchLimit?: number): Promise<any> {
+  async detectPreviewFaces(params: { file?: File; media_id?: number }): Promise<PreviewFace[]> {
+    const formData = new FormData();
+    if (params.file) formData.append('file', params.file);
+    if (params.media_id !== undefined) formData.append('media_id', params.media_id.toString());
+    const headers = getHeaders(false);
+    const res = await fetch(`${API_BASE}/api/faces/detect-preview`, {
+      method: 'POST',
+      headers,
+      body: formData
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to detect faces');
+    }
+    return res.json();
+  },
+
+  async startTargetedFaceScan(params: {
+    person_ids?: number[];
+    preview_token?: string;
+    name?: string;
+    batch_limit?: number;
+    threshold?: number;
+  }): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/faces/scan-target`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(params)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to start face scan');
+    }
+    return res.json();
+  },
+
+  async triggerFaceScan(
+    forceRescan = false,
+    batchLimit?: number,
+    mode: 'discover' | 'target' = 'discover',
+    personIds?: number[]
+  ): Promise<any> {
     const res = await fetch(`${API_BASE}/api/faces/scan`, {
       method: 'POST',
       headers: getHeaders(),
-      body: JSON.stringify({ force_rescan: forceRescan, batch_limit: batchLimit })
+      body: JSON.stringify({
+        force_rescan: forceRescan,
+        batch_limit: batchLimit,
+        mode,
+        person_ids: personIds
+      })
     });
     if (!res.ok) throw new Error('Failed to trigger face scan');
     return res.json();
@@ -534,6 +620,43 @@ export const api = {
       headers: getHeaders()
     });
     if (!res.ok) throw new Error('Failed to load media faces');
+    return res.json();
+  },
+
+  async scanMediaFaces(mediaId: number): Promise<Face[]> {
+    const res = await fetch(`${API_BASE}/api/faces/media/${mediaId}/scan`, {
+      method: 'POST',
+      headers: getHeaders()
+    });
+    if (!res.ok) throw new Error('Failed to scan photo for faces');
+    return res.json();
+  },
+
+  async ignoreFace(faceId: number): Promise<Face> {
+    const res = await fetch(`${API_BASE}/api/faces/${faceId}/ignore`, {
+      method: 'POST',
+      headers: getHeaders()
+    });
+    if (!res.ok) throw new Error('Failed to ignore face');
+    return res.json();
+  },
+
+  async unignoreFace(faceId: number): Promise<Face> {
+    const res = await fetch(`${API_BASE}/api/faces/${faceId}/unignore`, {
+      method: 'POST',
+      headers: getHeaders()
+    });
+    if (!res.ok) throw new Error('Failed to unignore face');
+    return res.json();
+  },
+
+  async addFaceToLibrary(faceId: number, name?: string): Promise<Face> {
+    const res = await fetch(`${API_BASE}/api/faces/${faceId}/add-to-library`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ name })
+    });
+    if (!res.ok) throw new Error('Failed to add face to library');
     return res.json();
   },
 

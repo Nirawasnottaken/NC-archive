@@ -1,4 +1,5 @@
 import os
+import sys
 import asyncio
 import threading
 import time
@@ -43,8 +44,34 @@ def scheduled_scanner_loop():
             print(f"[Auto-Scan Error]: {e}")
             time.sleep(60)
 
+def _install_windows_disconnect_handler():
+    """Suppress harmless WinError 10054/10053 noise when clients abort streaming/range requests."""
+    if sys.platform != "win32":
+        return
+    loop = asyncio.get_running_loop()
+    default_handler = loop.get_exception_handler()
+
+    def handle_exception(loop_ref, context):
+        exc = context.get("exception")
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            msg = str(context.get("message", ""))
+            handle_repr = repr(context.get("handle", ""))
+            if (
+                "_ProactorBasePipeTransport._call_connection_lost" in handle_repr
+                or "call_connection_lost" in msg
+                or getattr(exc, "winerror", None) in (10054, 10053)
+            ):
+                return
+        if default_handler is not None:
+            default_handler(loop_ref, context)
+        else:
+            loop_ref.default_exception_handler(context)
+
+    loop.set_exception_handler(handle_exception)
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _install_windows_disconnect_handler()
     # Startup: Init database tables
     print(f"[{settings.APP_NAME}] Initializing database...")
     init_db()

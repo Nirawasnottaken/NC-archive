@@ -30,6 +30,7 @@ export const App: React.FC = () => {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [activeFolderFilter, setActiveFolderFilter] = useState<string | null>(null);
   const [activeAlbumFilter, setActiveAlbumFilter] = useState<Album | null>(null);
+  const [targetPersonId, setTargetPersonId] = useState<number | null>(null);
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
@@ -456,6 +457,8 @@ export const App: React.FC = () => {
           {/* Tab Views */}
           {currentTab === 'people' ? (
             <PeopleView
+              initialPersonId={targetPersonId}
+              onClearInitialPerson={() => setTargetPersonId(null)}
               onNavigateToAlbum={handleNavigateToAlbum}
               onItemClick={(item) => setActiveViewerItem(item)}
               onToggleFavorite={handleToggleFavorite}
@@ -532,7 +535,8 @@ export const App: React.FC = () => {
           onNavigate={(item) => setActiveViewerItem(item)}
           onToggleFavorite={handleToggleFavorite}
           onDelete={handleDeleteMedia}
-          onNavigateToPerson={() => {
+          onNavigateToPerson={(personId) => {
+            setTargetPersonId(personId);
             setCurrentTab('people');
           }}
         />

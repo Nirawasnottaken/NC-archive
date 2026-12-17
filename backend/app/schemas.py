@@ -180,11 +180,13 @@ class FaceOut(BaseModel):
     media_id: int
     person_id: Optional[int] = None
     person_name: Optional[str] = None
+    person_in_library: bool = False
     box_x: float
     box_y: float
     box_w: float
     box_h: float
     score: float
+    is_ignored: bool = False
     thumbnail_url: str
 
     class Config:
@@ -199,6 +201,8 @@ class PersonOut(BaseModel):
     media_count: int = 0
     face_count: int = 0
     is_hidden: bool = False
+    in_library: bool = False
+    is_ignored: bool = False
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
@@ -209,6 +213,13 @@ class PersonUpdate(BaseModel):
     name: Optional[str] = None
     cover_face_id: Optional[int] = None
     is_hidden: Optional[bool] = None
+    in_library: Optional[bool] = None
+    is_ignored: Optional[bool] = None
+
+class PeopleBatchActionRequest(BaseModel):
+    person_ids: List[int]
+    in_library: Optional[bool] = None
+    is_ignored: Optional[bool] = None
 
 class PersonMergeRequest(BaseModel):
     merge_with_person_id: int
@@ -220,11 +231,16 @@ class PersonMakeAlbumRequest(BaseModel):
 class FaceScanStatusOut(BaseModel):
     is_scanning: bool
     stop_requested: bool = False
+    scan_mode: str = "target"
+    target_names: List[str] = []
+    matches_found: int = 0
     scanned_images: int
     total_images: int
     progress_percent: float
     faces_found: int
     people_count: int
+    candidate_count: int = 0
+    ignored_count: int = 0
     current_file: Optional[str] = None
     error: Optional[str] = None
     last_scan_time: Optional[str] = None
@@ -232,6 +248,31 @@ class FaceScanStatusOut(BaseModel):
 class FaceScanTriggerRequest(BaseModel):
     force_rescan: bool = False
     batch_limit: Optional[int] = None
+    mode: str = "discover"
+    person_ids: Optional[List[int]] = None
+    threshold: float = 0.48
+
+class TargetedFaceScanRequest(BaseModel):
+    person_ids: Optional[List[int]] = None
+    preview_token: Optional[str] = None
+    name: Optional[str] = None
+    batch_limit: Optional[int] = None
+    threshold: float = 0.48
+
+class PreviewFaceOut(BaseModel):
+    token: str
+    box_x: float
+    box_y: float
+    box_w: float
+    box_h: float
+    score: float
+    thumbnail_data_url: str
+    matched_person_id: Optional[int] = None
+    matched_person_name: Optional[str] = None
+    matched_in_library: bool = False
+
+class FaceAddToLibraryRequest(BaseModel):
+    name: Optional[str] = None
 
 class FaceReassignRequest(BaseModel):
     person_id: Optional[int] = None

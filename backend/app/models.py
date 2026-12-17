@@ -136,6 +136,10 @@ class Person(Base):
         nullable=True
     )
     is_hidden = Column(Boolean, default=False, index=True)
+    in_library = Column(Boolean, default=False, index=True)
+    is_ignored = Column(Boolean, default=False, index=True)
+    reference_embedding = Column(LargeBinary, nullable=True)
+    reference_thumbnail_path = Column(String(512), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
@@ -159,6 +163,7 @@ class Face(Base):
     score = Column(Float, nullable=False)
     embedding = Column(LargeBinary, nullable=False)
     thumbnail_path = Column(String(512), nullable=True)
+    is_ignored = Column(Boolean, default=False, index=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     media_item = relationship("MediaItem", back_populates="faces")

@@ -109,6 +109,8 @@ export interface Person {
   media_count: number;
   face_count: number;
   is_hidden: boolean;
+  in_library: boolean;
+  is_ignored: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -118,22 +120,42 @@ export interface Face {
   media_id: number;
   person_id?: number;
   person_name?: string;
+  person_in_library?: boolean;
   box_x: number;
   box_y: number;
   box_w: number;
   box_h: number;
   score: number;
+  is_ignored?: boolean;
   thumbnail_url: string;
+}
+
+export interface PreviewFace {
+  token: string;
+  box_x: number;
+  box_y: number;
+  box_w: number;
+  box_h: number;
+  score: number;
+  thumbnail_data_url: string;
+  matched_person_id?: number;
+  matched_person_name?: string;
+  matched_in_library: boolean;
 }
 
 export interface FaceScanStatus {
   is_scanning: boolean;
   stop_requested: boolean;
+  scan_mode?: 'target' | 'discover' | string;
+  target_names?: string[];
+  matches_found?: number;
   scanned_images: number;
   total_images: number;
   progress_percent: number;
   faces_found: number;
   people_count: number;
+  candidate_count?: number;
+  ignored_count?: number;
   current_file?: string;
   error?: string;
   last_scan_time?: string;

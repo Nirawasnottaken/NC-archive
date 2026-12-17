@@ -11,6 +11,7 @@ from app.models import Person, Face, MediaItem, Album
 from app.schemas import (
     PersonOut,
     PersonUpdate,
+    PeopleBatchActionRequest,
     PersonMergeRequest,
     PersonMakeAlbumRequest,
     MediaListResponse,
@@ -22,20 +23,29 @@ import app.face_engine as face_engine
 
 router = APIRouter(prefix="/api/people", tags=["People Collections"])
 
-def person_to_out(person: Person, db: Session) -> dict:
-    cover_thumb = None
+def _get_person_cover_url(person: Person) -> Optional[str]:
     if person.cover_face_id:
-        cover_thumb = f"/api/faces/{person.cover_face_id}/thumbnail"
+        return f"/api/faces/{person.cover_face_id}/thumbnail"
+    if person.reference_thumbnail_path:
+        return f"/api/people/{person.id}/thumbnail"
+    return None
 
-    # Distinct media count
-    media_count = (
+def person_to_out(person: Person, db: Session) -> dict:
+    cover_thumb = _get_person_cover_url(person)
+
+    # Distinct media count (exclude ignored faces unless person itself is ignored)
+    media_q = (
         db.query(func.count(func.distinct(Face.media_id)))
         .join(MediaItem, MediaItem.id == Face.media_id)
         .filter(Face.person_id == person.id, MediaItem.is_deleted == False)
-        .scalar() or 0
     )
+    face_q = db.query(func.count(Face.id)).filter(Face.person_id == person.id)
+    if not person.is_ignored:
+        media_q = media_q.filter(Face.is_ignored == False)
+        face_q = face_q.filter(Face.is_ignored == False)
 
-    face_count = db.query(func.count(Face.id)).filter(Face.person_id == person.id).scalar() or 0
+    media_count = media_q.scalar() or 0
+    face_count = face_q.scalar() or 0
     display_name = person.name.strip() if person.name and person.name.strip() else f"Person {person.id}"
 
     return {
@@ -47,18 +57,31 @@ def person_to_out(person: Person, db: Session) -> dict:
         "media_count": media_count,
         "face_count": face_count,
         "is_hidden": person.is_hidden,
+        "in_library": person.in_library,
+        "is_ignored": person.is_ignored,
         "created_at": person.created_at,
         "updated_at": person.updated_at
     }
 
 @router.get("", response_model=List[PersonOut])
 def list_people(
+    scope: str = Query("library"), # library, candidates, ignored, all
     include_hidden: bool = Query(False),
+    min_photos: int = Query(0, ge=0),
     search: Optional[str] = Query(None),
     sort: str = Query("count"), # count, name, recent
     db: Session = Depends(get_db)
 ):
     query = db.query(Person)
+
+    if scope == "library":
+        query = query.filter(Person.in_library == True, Person.is_ignored == False)
+    elif scope == "candidates":
+        query = query.filter(Person.in_library == False, Person.is_ignored == False)
+    elif scope == "ignored":
+        query = query.filter(Person.is_ignored == True)
+    else:
+        query = query.filter(Person.is_ignored == False)
 
     if not include_hidden:
         query = query.filter(Person.is_hidden == False)
@@ -71,33 +94,38 @@ def list_people(
     if not people:
         return []
 
-    # Batch aggregation for media counts and face counts across all people in 2 fast queries
-    media_counts = dict(
+    media_q = (
         db.query(Face.person_id, func.count(func.distinct(Face.media_id)))
         .join(MediaItem, MediaItem.id == Face.media_id)
         .filter(Face.person_id != None, MediaItem.is_deleted == False)
-        .group_by(Face.person_id)
-        .all()
     )
+    face_q = db.query(Face.person_id, func.count(Face.id)).filter(Face.person_id != None)
 
-    face_counts = dict(
-        db.query(Face.person_id, func.count(Face.id))
-        .filter(Face.person_id != None)
-        .group_by(Face.person_id)
-        .all()
-    )
+    if scope != "ignored":
+        media_q = media_q.filter(Face.is_ignored == False)
+        face_q = face_q.filter(Face.is_ignored == False)
+
+    media_counts = dict(media_q.group_by(Face.person_id).all())
+    face_counts = dict(face_q.group_by(Face.person_id).all())
 
     outs = []
     for p in people:
         m_count = media_counts.get(p.id, 0)
-        if m_count == 0:
-            continue
         f_count = face_counts.get(p.id, 0)
+
+        if scope == "library":
+            # Keep explicitly added target people visible even before matches are found
+            if m_count == 0 and not p.reference_thumbnail_path and not p.cover_face_id:
+                continue
+        else:
+            if m_count == 0 and f_count == 0:
+                continue
+
+        if m_count < min_photos:
+            continue
+
         display_name = p.name.strip() if p.name and p.name.strip() else f"Person {p.id}"
-        
-        cover_thumb = None
-        if p.cover_face_id:
-            cover_thumb = f"/api/faces/{p.cover_face_id}/thumbnail"
+        cover_thumb = _get_person_cover_url(p)
 
         outs.append({
             "id": p.id,
@@ -108,19 +136,41 @@ def list_people(
             "media_count": m_count,
             "face_count": f_count,
             "is_hidden": p.is_hidden,
+            "in_library": p.in_library,
+            "is_ignored": p.is_ignored,
             "created_at": p.created_at,
             "updated_at": p.updated_at
         })
 
-    # Sort
     if sort == "name":
         outs.sort(key=lambda x: (x["name"] is None, (x["name"] or "").lower()))
     elif sort == "recent":
         outs.sort(key=lambda x: x["updated_at"], reverse=True)
-    else: # count (default)
+    else:
         outs.sort(key=lambda x: (x["media_count"], x["face_count"]), reverse=True)
 
     return outs
+
+@router.post("/batch")
+def batch_update_people(req: PeopleBatchActionRequest, db: Session = Depends(get_db)):
+    if not req.person_ids:
+        return {"updated_count": 0}
+    people = db.query(Person).filter(Person.id.in_(req.person_ids)).all()
+    for person in people:
+        if req.is_ignored is True:
+            person.is_ignored = True
+            person.in_library = False
+            for f in person.faces:
+                f.is_ignored = True
+        elif req.is_ignored is False:
+            person.is_ignored = False
+            for f in person.faces:
+                f.is_ignored = False
+
+        if req.in_library is not None and not person.is_ignored:
+            person.in_library = req.in_library
+    db.commit()
+    return {"updated_count": len(people)}
 
 @router.get("/{person_id}", response_model=PersonOut)
 def get_person(person_id: int, db: Session = Depends(get_db)):
@@ -139,7 +189,6 @@ def update_person(person_id: int, update_data: PersonUpdate, db: Session = Depen
         person.name = update_data.name.strip() if update_data.name.strip() else None
 
     if update_data.cover_face_id is not None:
-        # Validate face exists
         face = db.query(Face).filter(Face.id == update_data.cover_face_id).first()
         if face:
             person.cover_face_id = face.id
@@ -147,8 +196,35 @@ def update_person(person_id: int, update_data: PersonUpdate, db: Session = Depen
     if update_data.is_hidden is not None:
         person.is_hidden = update_data.is_hidden
 
+    if update_data.is_ignored is True:
+        person.is_ignored = True
+        person.in_library = False
+        for f in person.faces:
+            f.is_ignored = True
+    elif update_data.is_ignored is False:
+        person.is_ignored = False
+        for f in person.faces:
+            f.is_ignored = False
+
+    if update_data.in_library is not None and not person.is_ignored:
+        person.in_library = update_data.in_library
+
     db.commit()
     db.refresh(person)
+    return person_to_out(person, db)
+
+@router.post("/{person_id}/ignore", response_model=PersonOut)
+def ignore_person_endpoint(person_id: int, db: Session = Depends(get_db)):
+    person = face_engine.ignore_person(db, person_id, ignored=True)
+    if not person:
+        raise HTTPException(status_code=404, detail="Person not found")
+    return person_to_out(person, db)
+
+@router.post("/{person_id}/unignore", response_model=PersonOut)
+def unignore_person_endpoint(person_id: int, db: Session = Depends(get_db)):
+    person = face_engine.ignore_person(db, person_id, ignored=False)
+    if not person:
+        raise HTTPException(status_code=404, detail="Person not found")
     return person_to_out(person, db)
 
 @router.delete("/{person_id}")
@@ -157,9 +233,18 @@ def delete_person(person_id: int, db: Session = Depends(get_db)):
     if not person:
         raise HTTPException(status_code=404, detail="Person not found")
 
-    # Unassign faces
+    # Mark faces ignored and unassign so they are not automatically recreated into a library
     for face in person.faces:
         face.person_id = None
+        face.is_ignored = True
+
+    if person.reference_thumbnail_path:
+        ref_path = face_engine.get_face_thumbnail_fullpath(person.reference_thumbnail_path)
+        if os.path.exists(ref_path):
+            try:
+                os.remove(ref_path)
+            except Exception:
+                pass
 
     db.delete(person)
     db.commit()
@@ -214,7 +299,11 @@ def get_person_media(
     query = (
         db.query(MediaItem)
         .join(Face, Face.media_id == MediaItem.id)
-        .filter(Face.person_id == person_id, MediaItem.is_deleted == False)
+        .filter(
+            Face.person_id == person_id,
+            Face.is_ignored == False,
+            MediaItem.is_deleted == False
+        )
         .distinct()
     )
 
@@ -249,16 +338,25 @@ def get_person_thumbnail(person_id: int, db: Session = Depends(get_db)):
 
     face_id = person.cover_face_id
     if not face_id and person.faces:
-        face_id = person.faces[0].id
+        non_ignored = [f for f in person.faces if not f.is_ignored]
+        if non_ignored:
+            face_id = non_ignored[0].id
+        elif person.faces:
+            face_id = person.faces[0].id
 
-    if not face_id:
-        raise HTTPException(status_code=404, detail="No face thumbnail available")
+    stored_thumb_path = None
+    if face_id:
+        face = db.query(Face).filter(Face.id == face_id).first()
+        if face and face.thumbnail_path:
+            stored_thumb_path = face.thumbnail_path
 
-    face = db.query(Face).filter(Face.id == face_id).first()
-    if not face or not face.thumbnail_path:
+    if not stored_thumb_path and person.reference_thumbnail_path:
+        stored_thumb_path = person.reference_thumbnail_path
+
+    if not stored_thumb_path:
         raise HTTPException(status_code=404, detail="Face thumbnail not found")
 
-    full_path = face_engine.get_face_thumbnail_fullpath(face.thumbnail_path)
+    full_path = face_engine.get_face_thumbnail_fullpath(stored_thumb_path)
     if not os.path.exists(full_path):
         raise HTTPException(status_code=404, detail="Thumbnail file missing")
 
